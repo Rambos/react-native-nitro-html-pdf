@@ -80,10 +80,20 @@ class NitroHtmlPdf: HybridNitroHtmlPdfSpec {
                 let pageSize = self.getPageSize(pageSizeString, width: options.width, height: options.height)
                 let headerHeight = CGFloat(options.headerHeight ?? 0)
                 let footerHeight = CGFloat(options.footerHeight ?? 0)
+                let baseURL = self.resolveBaseURL(options.baseURL)
+                var hasCompleted = false
                 
                 let containerView = UIView(frame: CGRect(x: -10000, y: -10000, width: pageSize.width, height: 10000))
                 containerView.alpha = 0
                 UIApplication.shared.windows.first?.addSubview(containerView)
+
+                func finish(_ result: PdfResult) {
+                    guard !hasCompleted else { return }
+                    hasCompleted = true
+                    self.activeDelegates.removeAll()
+                    containerView.removeFromSuperview()
+                    continuation.resume(returning: result)
+                }
                 
                 var headerWebView: WKWebView?
                 var footerWebView: WKWebView?
@@ -97,18 +107,24 @@ class NitroHtmlPdf: HybridNitroHtmlPdfSpec {
                     hwv.scrollView.contentInset = .zero
                     hwv.scrollView.contentInsetAdjustmentBehavior = .never
                     let wrappedHeader = "<!DOCTYPE html><html><head><meta name='viewport' content='width=device-width,initial-scale=1,maximum-scale=1'><style>*{margin:0!important;padding:0!important;box-sizing:border-box;}html,body{margin:0!important;padding:0!important;width:100%;height:100%;overflow:hidden;}svg{display:block;width:100%;height:100%;}</style></head><body>\(header)</body></html>"
-                    let delegate = WebViewDelegate {
+                    let delegate = WebViewDelegate { error in
+                        if let error {
+                            finish(PdfResult(filePath: "", success: false, numberOfPages: nil, error: error.localizedDescription))
+                            return
+                        }
                         self.waitForWebViewReady(hwv) {
                             loadedCount += 1
-                            if loadedCount == totalToLoad {
-                                self.renderPdf(webView: contentWebView!, headerWebView: headerWebView, footerWebView: footerWebView, options: options, continuation: continuation)
+                            if loadedCount == totalToLoad, let contentWebView {
+                                self.renderPdf(webView: contentWebView, headerWebView: headerWebView, footerWebView: footerWebView, options: options, continuation: continuation)
+                                hasCompleted = true
+                                self.activeDelegates.removeAll()
                                 containerView.removeFromSuperview()
                             }
                         }
                     }
                     self.activeDelegates.append(delegate)
                     hwv.navigationDelegate = delegate
-                    hwv.loadHTMLString(wrappedHeader, baseURL: nil)
+                    hwv.loadHTMLString(wrappedHeader, baseURL: baseURL)
                     containerView.addSubview(hwv)
                     headerWebView = hwv
                 }
@@ -119,18 +135,24 @@ class NitroHtmlPdf: HybridNitroHtmlPdfSpec {
                     fwv.scrollView.contentInset = .zero
                     fwv.scrollView.contentInsetAdjustmentBehavior = .never
                     let wrappedFooter = "<!DOCTYPE html><html><head><meta name='viewport' content='width=device-width,initial-scale=1,maximum-scale=1'><style>*{margin:0!important;padding:0!important;box-sizing:border-box;}html,body{margin:0!important;padding:0!important;width:100%;height:100%;overflow:hidden;}svg{display:block;width:100%;height:100%;}</style></head><body>\(footer)</body></html>"
-                    let delegate = WebViewDelegate {
+                    let delegate = WebViewDelegate { error in
+                        if let error {
+                            finish(PdfResult(filePath: "", success: false, numberOfPages: nil, error: error.localizedDescription))
+                            return
+                        }
                         self.waitForWebViewReady(fwv) {
                             loadedCount += 1
-                            if loadedCount == totalToLoad {
-                                self.renderPdf(webView: contentWebView!, headerWebView: headerWebView, footerWebView: footerWebView, options: options, continuation: continuation)
+                            if loadedCount == totalToLoad, let contentWebView {
+                                self.renderPdf(webView: contentWebView, headerWebView: headerWebView, footerWebView: footerWebView, options: options, continuation: continuation)
+                                hasCompleted = true
+                                self.activeDelegates.removeAll()
                                 containerView.removeFromSuperview()
                             }
                         }
                     }
                     self.activeDelegates.append(delegate)
                     fwv.navigationDelegate = delegate
-                    fwv.loadHTMLString(wrappedFooter, baseURL: nil)
+                    fwv.loadHTMLString(wrappedFooter, baseURL: baseURL)
                     containerView.addSubview(fwv)
                     footerWebView = fwv
                 }
@@ -139,18 +161,28 @@ class NitroHtmlPdf: HybridNitroHtmlPdfSpec {
                 containerView.addSubview(webView)
                 contentWebView = webView
                 
-                let delegate = WebViewDelegate {
-                    self.waitForWebViewReady(contentWebView!) {
+                let delegate = WebViewDelegate { error in
+                    if let error {
+                        finish(PdfResult(filePath: "", success: false, numberOfPages: nil, error: error.localizedDescription))
+                        return
+                    }
+                    guard let contentWebView else {
+                        finish(PdfResult(filePath: "", success: false, numberOfPages: nil, error: "Content WebView was released before rendering"))
+                        return
+                    }
+                    self.waitForWebViewReady(contentWebView) {
                         loadedCount += 1
                         if loadedCount == totalToLoad {
-                            self.renderPdf(webView: contentWebView!, headerWebView: headerWebView, footerWebView: footerWebView, options: options, continuation: continuation)
+                            self.renderPdf(webView: contentWebView, headerWebView: headerWebView, footerWebView: footerWebView, options: options, continuation: continuation)
+                            hasCompleted = true
+                            self.activeDelegates.removeAll()
                             containerView.removeFromSuperview()
                         }
                     }
                 }
                 self.activeDelegates.append(delegate)
                 webView.navigationDelegate = delegate
-                webView.loadHTMLString(options.html, baseURL: nil)
+                webView.loadHTMLString(options.html, baseURL: baseURL)
             }
         }
     }
@@ -247,6 +279,18 @@ class NitroHtmlPdf: HybridNitroHtmlPdfSpec {
 
         check()
     }
+
+    private func resolveBaseURL(_ baseURL: String?) -> URL? {
+        guard let baseURL, !baseURL.isEmpty else {
+            return nil
+        }
+
+        if let url = URL(string: baseURL), url.scheme != nil {
+            return url
+        }
+
+        return URL(fileURLWithPath: baseURL, isDirectory: true)
+    }
     
     private func getPageSize(_ size: String, width: Double?, height: Double?) -> CGSize {
         if let w = width, let h = height {
@@ -336,22 +380,28 @@ class CustomPrintPageRenderer: UIPrintPageRenderer {
 }
 
 class WebViewDelegate: NSObject, WKNavigationDelegate {
-    private let onFinish: () -> Void
+    private let onFinish: (Error?) -> Void
     private var hasFinished = false
     
-    init(onFinish: @escaping () -> Void) {
+    init(onFinish: @escaping (Error?) -> Void) {
         self.onFinish = onFinish
     }
     
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         guard !hasFinished else { return }
         hasFinished = true
-        onFinish()
+        onFinish(nil)
     }
     
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
         guard !hasFinished else { return }
         hasFinished = true
-        onFinish()
+        onFinish(error)
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        guard !hasFinished else { return }
+        hasFinished = true
+        onFinish(error)
     }
 }

@@ -28,6 +28,12 @@ export interface PdfOptions {
   directory?: string;
 
   /**
+   * Base URL used to resolve relative assets in the HTML.
+   * Examples: file:///..., https://..., or an app-local bundle path exposed as a URL.
+   */
+  baseURL?: string;
+
+  /**
    * Page size for the PDF
    * @default 'A4'
    */

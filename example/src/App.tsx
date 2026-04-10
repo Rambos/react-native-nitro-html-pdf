@@ -1,574 +1,515 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
+  ActivityIndicator,
+  Alert,
+  Pressable,
+  SafeAreaView,
+  ScrollView,
+  Share,
+  StyleSheet,
   Text,
   View,
-  StyleSheet,
-  Button,
-  ScrollView,
-  Alert,
-  Share,
-  Linking,
-  TouchableOpacity,
-  Image,
-  Dimensions,
 } from 'react-native';
+
 import { generatePdf } from 'react-native-nitro-html-pdf';
-import type { PdfResult } from 'react-native-nitro-html-pdf';
-import { HEADER_HTML, FOOTER_HTML } from './invoiceTemplate';
+import type { PageSize, PdfResult } from 'react-native-nitro-html-pdf';
 
-const { width: screenWidth } = Dimensions.get('window');
+import {
+  buildClinicalReportHtml,
+  buildExecutiveSummaryHtml,
+  buildSpecSheetHtml,
+  getFooterHtml,
+  getHeaderHtml,
+} from './invoiceTemplate';
 
-const formatDate = (dateString: string) => {
-  const date = new Date(dateString);
-  return date.toLocaleDateString('en-GB', {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-  });
+type PresetId = 'clinical-report' | 'executive-summary' | 'custom-spec';
+
+type Preset = {
+  id: PresetId;
+  title: string;
+  subtitle: string;
+  description: string;
+  fileName: string;
+  makeHtml: (pageSize: PageSize) => string;
+  headerHeight: number;
+  footerHeight: number;
+  customSize?: { width: number; height: number };
 };
 
-const generateInvoiceHTML = () => {
-  const billData = {
-    billNumber: 'INV-2024-001',
-    createdAt: new Date().toISOString(),
-    technicianId: {
-      companyName: 'Fiixxo Services',
-      address: '123 Business Street, Mumbai, Maharashtra 400001',
-      phoneNumber: '+91 98765 43210',
-    },
-    customerId: {
-      fullName: 'John Doe',
-      fullAddress: '456 Customer Road',
-      area: 'Andheri West, Mumbai',
-      contactNumber: '+91 98765 12345',
-    },
-    items: [
-      {
-        partName: 'AC Repair Service',
-        pricePerUnit: 1500,
-        quantity: 1,
-        totalPrice: 1500,
-      },
-      {
-        partName: 'Gas Refill',
-        pricePerUnit: 2500,
-        quantity: 1,
-        totalPrice: 2500,
-      },
-      {
-        partName: 'Spare Parts',
-        pricePerUnit: 800,
-        quantity: 2,
-        totalPrice: 1600,
-      },
-      {
-        partName: 'Compressor Replacement',
-        pricePerUnit: 3500,
-        quantity: 1,
-        totalPrice: 3500,
-      },
-      {
-        partName: 'Condenser Coil',
-        pricePerUnit: 1200,
-        quantity: 1,
-        totalPrice: 1200,
-      },
-      {
-        partName: 'Thermostat',
-        pricePerUnit: 450,
-        quantity: 2,
-        totalPrice: 900,
-      },
-      {
-        partName: 'Fan Motor',
-        pricePerUnit: 2200,
-        quantity: 1,
-        totalPrice: 2200,
-      },
-      {
-        partName: 'Capacitor',
-        pricePerUnit: 350,
-        quantity: 3,
-        totalPrice: 1050,
-      },
-      {
-        partName: 'Refrigerant R32',
-        pricePerUnit: 1800,
-        quantity: 2,
-        totalPrice: 3600,
-      },
-      {
-        partName: 'Copper Piping',
-        pricePerUnit: 600,
-        quantity: 5,
-        totalPrice: 3000,
-      },
-      {
-        partName: 'Insulation Tape',
-        pricePerUnit: 150,
-        quantity: 4,
-        totalPrice: 600,
-      },
-      {
-        partName: 'Drain Pipe',
-        pricePerUnit: 250,
-        quantity: 2,
-        totalPrice: 500,
-      },
-      {
-        partName: 'Remote Control',
-        pricePerUnit: 850,
-        quantity: 1,
-        totalPrice: 850,
-      },
-      {
-        partName: 'Filter Cleaning',
-        pricePerUnit: 300,
-        quantity: 1,
-        totalPrice: 300,
-      },
-      {
-        partName: 'Labor Charges',
-        pricePerUnit: 2000,
-        quantity: 1,
-        totalPrice: 2000,
-      },
-    ],
-    subtotal: 24800,
-    discount: 2800,
-    totalAmount: 22000,
-    notes: 'Thank you for your business!',
-  };
+const PAGE_SIZES: PageSize[] = ['A4', 'A3', 'A5', 'Letter', 'Legal'];
 
-  const itemsHTML = billData.items
-    .map(
-      (item) => `
-    <tr>
-      <td style="padding: 8px; border-bottom: 1px solid #ddd;">${
-        item.partName
-      }</td>
-      <td style="padding: 8px; border-bottom: 1px solid #ddd; text-align: center;">₹ ${item.pricePerUnit.toFixed(
-        2
-      )}</td>
-      <td style="padding: 8px; border-bottom: 1px solid #ddd; text-align: center;">${
-        item.quantity
-      }</td>
-      <td style="padding: 8px; border-bottom: 1px solid #ddd; text-align: right;">₹ ${item.totalPrice.toFixed(
-        2
-      )}</td>
-    </tr>
-  `
-    )
-    .join('');
+const PRESETS: Preset[] = [
+  {
+    id: 'clinical-report',
+    title: 'Clinical Report',
+    subtitle: 'Multi-page veterinary assessment',
+    description:
+      'Demonstrates headers, footers, page numbering, tables, tags, trend blocks, and SVG charts in a realistic report layout.',
+    fileName: 'clinical-report.pdf',
+    makeHtml: buildClinicalReportHtml,
+    headerHeight: 106,
+    footerHeight: 74,
+  },
+  {
+    id: 'executive-summary',
+    title: 'Executive Summary',
+    subtitle: 'Compact summary document',
+    description:
+      'A cleaner one-page briefing with stronger typography and lower chrome for summary-style exports and client handoffs.',
+    fileName: 'executive-summary.pdf',
+    makeHtml: buildExecutiveSummaryHtml,
+    headerHeight: 96,
+    footerHeight: 70,
+  },
+  {
+    id: 'custom-spec',
+    title: 'Custom Spec Sheet',
+    subtitle: 'Custom width and height',
+    description:
+      'Uses a custom document size instead of preset page sizes to validate the new width and height support on both platforms.',
+    fileName: 'device-spec-sheet.pdf',
+    makeHtml: buildSpecSheetHtml,
+    headerHeight: 84,
+    footerHeight: 60,
+    customSize: { width: 540, height: 860 },
+  },
+];
 
-  return `
-<!DOCTYPE html>
-<html>
-<head>
-  <meta charset="UTF-8">
-  <style>
-    * { margin: 0; padding: 0; box-sizing: border-box; }
-    body { font-family: Arial, sans-serif; padding: 0 40px 0 40px; }
-    h1 { color: #276668; font-size: 48px; margin: 20px 0 30px 0; }
-    .invoice-details { display: flex; justify-content: space-between; margin-bottom: 30px; }
-    .invoice-parties { display: flex; justify-content: space-between; margin-bottom: 40px; }
-    .invoice-from, .invoice-to { width: 45%; }
-    .party-title { color: #276668; font-weight: bold; font-size: 16px; margin-bottom: 10px; border-left: 4px solid #276668; padding-left: 10px; }
-    .items-table { width: 100%; border-collapse: collapse; margin-bottom: 30px; }
-    .table-header { color: #276668; }
-    .table-header th { padding: 12px 8px; text-align: left; font-weight: bold; }
-    .totals-section { display: flex; justify-content: space-between;page-break-inside: avoid; }
-    .totals { width: 45%; text-align: right; }
-    .total-row { display: flex; justify-content: space-between; margin-bottom: 8px; font-size: 16px; }
-  </style>
-</head>
-<body>
-  <h1>Invoice</h1>
-  <div class="invoice-details">
-    <div><strong>Date:</strong> ${formatDate(billData.createdAt)}</div>
-    <div><strong>Invoice No.:</strong> ${billData.billNumber}</div>
-  </div>
-  <div class="invoice-parties">
-    <div class="invoice-from">
-      <div class="party-title">INVOICE FROM:</div>
-      <div>${billData.technicianId.companyName}<br>${
-    billData.technicianId.address
-  }<br>${billData.technicianId.phoneNumber}</div>
-    </div>
-    <div class="invoice-to">
-      <div class="party-title">INVOICE TO:</div>
-      <div>${billData.customerId.fullName}<br>${
-    billData.customerId.fullAddress
-  }<br>${billData.customerId.area}<br>${billData.customerId.contactNumber}</div>
-    </div>
-  </div>
-  <table class="items-table">
-    <thead class="table-header">
-      <tr><th>Item Description</th><th>Price</th><th>Quantity</th><th>Total</th></tr>
-    </thead>
-    <tbody>${itemsHTML}</tbody>
-  </table>
-  <div class="totals-section">
-    <div><strong>NOTE:</strong><br>${billData.notes}</div>
-    <div class="totals">
-      <div class="total-row"><span>SUB TOTAL</span><span>₹ ${billData.subtotal.toFixed(
-        2
-      )}</span></div>
-      <div class="total-row"><span>Discount</span><span>- ₹ ${billData.discount.toFixed(
-        2
-      )}</span></div>
-      <div class="total-row" style="border-top: 2px solid #276668; padding-top: 8px; font-weight: bold;"><span>TOTAL</span><span>₹ ${billData.totalAmount.toFixed(
-        2
-      )}</span></div>
-    </div>
-  </div>
-</body>
-</html>`;
-};
+const DEFAULT_PRESET = PRESETS[0]!;
+
+function ResultPanel({
+  result,
+  onShare,
+}: {
+  result: PdfResult | null;
+  onShare: (filePath: string) => Promise<void>;
+}) {
+  if (!result) {
+    return null;
+  }
+
+  return (
+    <View style={styles.resultPanel}>
+      <Text style={styles.resultEyebrow}>Latest Export</Text>
+      <Text style={styles.resultHeadline}>
+        {result.success
+          ? 'PDF generated successfully'
+          : 'PDF generation failed'}
+      </Text>
+      <Text style={styles.resultPath}>
+        {result.filePath || 'No file path returned.'}
+      </Text>
+      {result.error ? (
+        <Text style={styles.resultError}>{result.error}</Text>
+      ) : null}
+      {result.success && result.filePath ? (
+        <Pressable
+          style={styles.secondaryButton}
+          onPress={() => {
+            onShare(result.filePath).catch(() => {});
+          }}
+        >
+          <Text style={styles.secondaryButtonText}>Share Last PDF</Text>
+        </Pressable>
+      ) : null}
+    </View>
+  );
+}
 
 export default function App() {
+  const [selectedPageSize, setSelectedPageSize] = useState<PageSize>('A4');
+  const [selectedPresetId, setSelectedPresetId] =
+    useState<PresetId>('clinical-report');
+  const [loadingPresetId, setLoadingPresetId] = useState<PresetId | null>(null);
   const [result, setResult] = useState<PdfResult | null>(null);
-  const [loading, setLoading] = useState(false);
+
+  const selectedPreset = useMemo(
+    () =>
+      PRESETS.find((item) => item.id === selectedPresetId) ?? DEFAULT_PRESET,
+    [selectedPresetId]
+  );
 
   const sharePdf = async (filePath: string) => {
     try {
       await Share.share({
-        url: 'file://' + filePath,
-        title: 'Share PDF',
+        url: `file://${filePath}`,
+        title: 'Share generated PDF',
       });
     } catch (error) {
-      Alert.alert('Error', String(error));
+      Alert.alert('Share failed', String(error));
     }
   };
 
-  const createFiixxoInvoice = async (
-    pageSize: 'A4' | 'A3' | 'A5' | 'Letter' | 'Legal'
-  ) => {
-    setLoading(true);
+  const runPreset = async (preset: Preset) => {
+    setLoadingPresetId(preset.id);
     try {
-      const res = await generatePdf({
-        html: generateInvoiceHTML(),
-        fileName: `fiixxo_invoice_${pageSize}.pdf`,
-        pageSize: pageSize,
-        header: HEADER_HTML,
-        footer: FOOTER_HTML,
-        headerHeight: 120,
-        footerHeight: 90,
+      const pageSize = preset.customSize ? selectedPageSize : selectedPageSize;
+      const html = preset.makeHtml(pageSize);
+      const headerTitle = preset.title;
+      const footerLabel = preset.customSize
+        ? 'Custom size export'
+        : `${pageSize} preset`;
+
+      const pdf = await generatePdf({
+        html,
+        fileName: preset.fileName,
+        pageSize,
+        width: preset.customSize?.width,
+        height: preset.customSize?.height,
+        header: getHeaderHtml(headerTitle, preset.subtitle),
+        footer: getFooterHtml(footerLabel),
+        headerHeight: preset.headerHeight,
+        footerHeight: preset.footerHeight,
         showPageNumbers: true,
         pageNumberFormat: 'Page {page} of {total}',
-        pageNumberFontSize: 14,
+        pageNumberFontSize: 11,
+        marginTop: 26,
+        marginBottom: 20,
+        marginLeft: 28,
+        marginRight: 28,
       });
-      setResult(res);
-      if (res.success) {
+
+      setResult(pdf);
+
+      if (pdf.success) {
+        Alert.alert('Export complete', `${preset.title} is ready to share.`, [
+          { text: 'Done' },
+          {
+            text: 'Share',
+            onPress: () => {
+              sharePdf(pdf.filePath).catch(() => {});
+            },
+          },
+        ]);
+      } else {
         Alert.alert(
-          'Success',
-          `Invoice created (${pageSize})!\n\nPath: ${res.filePath}`,
-          [
-            { text: 'OK' },
-            { text: 'Share', onPress: () => sharePdf(res.filePath) },
-          ]
+          'Export failed',
+          pdf.error || 'Unknown PDF generation error.'
         );
-      } else {
-        Alert.alert('Error', res.error || 'PDF generation failed');
       }
     } catch (error) {
-      Alert.alert('Error', String(error));
+      Alert.alert('Export failed', String(error));
+    } finally {
+      setLoadingPresetId(null);
     }
-    setLoading(false);
-  };
-
-  const createSimplePdf = async () => {
-    setLoading(true);
-    try {
-      const res = await generatePdf({
-        html: '<h1>Hello World</h1><p>This is a simple PDF document.</p>',
-        fileName: 'simple.pdf',
-        pageSize: 'A4',
-      });
-      setResult(res);
-      if (res.success) {
-        Alert.alert('Success', `PDF created!\n\nPath: ${res.filePath}`, [
-          { text: 'OK' },
-          { text: 'Share', onPress: () => sharePdf(res.filePath) },
-        ]);
-      } else {
-        Alert.alert('Error', res.error || 'PDF generation failed');
-      }
-    } catch (error) {
-      Alert.alert('Error', String(error));
-    }
-    setLoading(false);
-  };
-
-  const createPdfWithHeaderFooter = async () => {
-    setLoading(true);
-    try {
-      const res = await generatePdf({
-        html: `
-          <h1>Invoice</h1>
-          <p>Invoice #12345</p>
-          <table style="width:100%; border-collapse: collapse;">
-            <tr><th style="border:1px solid black;">Item</th><th style="border:1px solid black;">Price</th></tr>
-            <tr><td style="border:1px solid black;">Product 1</td><td style="border:1px solid black;">$100</td></tr>
-            <tr><td style="border:1px solid black;">Product 2</td><td style="border:1px solid black;">$200</td></tr>
-          </table>
-        `,
-        fileName: 'invoice.pdf',
-        pageSize: 'A4',
-        header: '<h3>Company Name</h3>',
-        footer: '<p>Thank you for your business!</p>',
-        showPageNumbers: true,
-        pageNumberFormat: 'Page {page} of {total}',
-        marginTop: 60,
-        marginBottom: 60,
-      });
-      setResult(res);
-      if (res.success) {
-        Alert.alert('Success', `PDF created!\n\nPath: ${res.filePath}`, [
-          { text: 'OK' },
-          { text: 'Share', onPress: () => sharePdf(res.filePath) },
-        ]);
-      } else {
-        Alert.alert('Error', res.error || 'PDF generation failed');
-      }
-    } catch (error) {
-      Alert.alert('Error', String(error));
-    }
-    setLoading(false);
-  };
-
-  const createMultiPagePdf = async () => {
-    setLoading(true);
-    try {
-      let content = '<h1>Multi-Page Document</h1>';
-      for (let i = 1; i <= 5; i++) {
-        content += `<h2>Section ${i}</h2><p>${'Lorem ipsum dolor sit amet. '.repeat(
-          50
-        )}</p>`;
-      }
-
-      const res = await generatePdf({
-        html: content,
-        fileName: 'multipage.pdf',
-        pageSize: 'Letter',
-        header: '<div style="font-size:12px;">Document Header</div>',
-        footer: '<div style="font-size:10px;">Confidential</div>',
-        showPageNumbers: true,
-        marginTop: 50,
-        marginBottom: 50,
-        marginLeft: 30,
-        marginRight: 30,
-      });
-      setResult(res);
-      if (res.success) {
-        Alert.alert('Success', `PDF created!\n\nPath: ${res.filePath}`, [
-          { text: 'OK' },
-          { text: 'Share', onPress: () => sharePdf(res.filePath) },
-        ]);
-      } else {
-        Alert.alert('Error', res.error || 'PDF generation failed');
-      }
-    } catch (error) {
-      Alert.alert('Error', String(error));
-    }
-    setLoading(false);
   };
 
   return (
-    <ScrollView style={styles.container}>
-      <View style={styles.content}>
-        <Text style={styles.title}>React Native Nitro HTML to PDF</Text>
-
-        <Button
-          title="Fiixxo Invoice - A4"
-          onPress={() => createFiixxoInvoice('A4')}
-          disabled={loading}
-        />
-        <View style={styles.spacer} />
-        <Button
-          title="Fiixxo Invoice - A3"
-          onPress={() => createFiixxoInvoice('A3')}
-          disabled={loading}
-        />
-        <View style={styles.spacer} />
-        <Button
-          title="Fiixxo Invoice - A5"
-          onPress={() => createFiixxoInvoice('A5')}
-          disabled={loading}
-        />
-        <View style={styles.spacer} />
-        <Button
-          title="Fiixxo Invoice - Letter"
-          onPress={() => createFiixxoInvoice('Letter')}
-          disabled={loading}
-        />
-        <View style={styles.spacer} />
-        <Button
-          title="Fiixxo Invoice - Legal"
-          onPress={() => createFiixxoInvoice('Legal')}
-          disabled={loading}
-        />
-
-        <View style={styles.spacer} />
-
-        <Button
-          title="Create Simple PDF"
-          onPress={createSimplePdf}
-          disabled={loading}
-        />
-
-        <View style={styles.spacer} />
-
-        <Button
-          title="Create PDF with Header/Footer"
-          onPress={createPdfWithHeaderFooter}
-          disabled={loading}
-        />
-
-        <View style={styles.spacer} />
-
-        <Button
-          title="Create Multi-Page PDF"
-          onPress={createMultiPagePdf}
-          disabled={loading}
-        />
-
-        {loading && <Text style={styles.loading}>Generating PDF...</Text>}
-
-        {result && (
-          <View style={styles.result}>
-            <Text style={styles.resultTitle}>Last Result:</Text>
-            <Text>Success: {result.success ? 'Yes' : 'No'}</Text>
-            <Text style={styles.path}>Path: {result.filePath}</Text>
-            {result.error && (
-              <Text style={styles.error}>Error: {result.error}</Text>
-            )}
-            {result.success && (
-              <Button
-                title="Share PDF"
-                onPress={() => sharePdf(result.filePath)}
-              />
-            )}
-          </View>
-        )}
-
-        <View style={styles.footer}>
-          <Text style={styles.footerBy}>By</Text>
-          <TouchableOpacity
-            onPress={() => Linking.openURL('https://github.com/dhruvpatel374')}
-          >
-            <Text style={styles.footerText}>Dhruv Patel</Text>
-          </TouchableOpacity>
-          <Text style={styles.footerAt}>at</Text>
-          <TouchableOpacity
-            onPress={() => Linking.openURL('https://flitzinteractive.com')}
-          >
-            <Image
-              source={require('./images/Flitz_Interactive.png')}
-              style={styles.logo}
-              resizeMode="contain"
-            />
-          </TouchableOpacity>
+    <SafeAreaView style={styles.safeArea}>
+      <ScrollView
+        style={styles.container}
+        contentContainerStyle={styles.content}
+      >
+        <View style={styles.hero}>
+          <Text style={styles.kicker}>react-native-nitro-html-pdf</Text>
+          <Text style={styles.title}>
+            Generate polished PDFs directly on device.
+          </Text>
+          <Text style={styles.description}>
+            This example focuses on realistic export presets instead of
+            placeholder boilerplate. Use it to validate headers, footers, page
+            numbers, page sizes, and custom dimensions before shipping.
+          </Text>
         </View>
-      </View>
-    </ScrollView>
+
+        <View style={styles.band}>
+          <Text style={styles.sectionTitle}>Page Size</Text>
+          <View style={styles.chipRow}>
+            {PAGE_SIZES.map((size) => {
+              const active = size === selectedPageSize;
+              return (
+                <Pressable
+                  key={size}
+                  style={[styles.chip, active ? styles.chipActive : null]}
+                  onPress={() => setSelectedPageSize(size)}
+                >
+                  <Text
+                    style={[
+                      styles.chipText,
+                      active ? styles.chipTextActive : null,
+                    ]}
+                  >
+                    {size}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+          <Text style={styles.helperText}>
+            The custom spec preset also uses explicit width and height so you
+            can validate non-standard document sizes.
+          </Text>
+        </View>
+
+        <View style={styles.band}>
+          <Text style={styles.sectionTitle}>Presets</Text>
+          <View style={styles.presetList}>
+            {PRESETS.map((preset) => {
+              const active = preset.id === selectedPresetId;
+              const loading = loadingPresetId === preset.id;
+              return (
+                <View
+                  key={preset.id}
+                  style={[
+                    styles.presetCard,
+                    active ? styles.presetCardActive : null,
+                  ]}
+                >
+                  <Pressable onPress={() => setSelectedPresetId(preset.id)}>
+                    <Text style={styles.presetTitle}>{preset.title}</Text>
+                    <Text style={styles.presetSubtitle}>{preset.subtitle}</Text>
+                    <Text style={styles.presetDescription}>
+                      {preset.description}
+                    </Text>
+                  </Pressable>
+                  <View style={styles.presetFooter}>
+                    <Text style={styles.presetMeta}>
+                      {preset.customSize
+                        ? `${preset.customSize.width} × ${preset.customSize.height} pt`
+                        : `${selectedPageSize} with dynamic pagination`}
+                    </Text>
+                    <Pressable
+                      style={[
+                        styles.primaryButton,
+                        loading ? styles.primaryButtonDisabled : null,
+                      ]}
+                      disabled={loadingPresetId !== null}
+                      onPress={() => {
+                        runPreset(preset).catch(() => {});
+                      }}
+                    >
+                      {loading ? (
+                        <ActivityIndicator color="#fff" />
+                      ) : (
+                        <Text style={styles.primaryButtonText}>
+                          Generate PDF
+                        </Text>
+                      )}
+                    </Pressable>
+                  </View>
+                </View>
+              );
+            })}
+          </View>
+        </View>
+
+        <View style={styles.band}>
+          <Text style={styles.sectionTitle}>Selected Preset</Text>
+          <View style={styles.featureList}>
+            <Text style={styles.featureTitle}>{selectedPreset.title}</Text>
+            <Text style={styles.featureBody}>{selectedPreset.description}</Text>
+            <Text style={styles.featureMeta}>
+              Header height: {selectedPreset.headerHeight}px
+            </Text>
+            <Text style={styles.featureMeta}>
+              Footer height: {selectedPreset.footerHeight}px
+            </Text>
+            <Text style={styles.featureMeta}>
+              Output:{' '}
+              {selectedPreset.customSize
+                ? 'custom document size'
+                : `${selectedPageSize} page preset`}
+            </Text>
+          </View>
+        </View>
+
+        <ResultPanel result={result} onShare={sharePdf} />
+      </ScrollView>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
+  safeArea: {
+    flex: 1,
+    backgroundColor: '#F4F0E8',
+  },
   container: {
     flex: 1,
-    backgroundColor: '#f5f5f5',
   },
   content: {
+    padding: 18,
+    paddingBottom: 40,
+    rowGap: 16,
+  },
+  hero: {
+    backgroundColor: '#121212',
+    borderRadius: 8,
     padding: 20,
-    paddingTop: 60,
+    rowGap: 10,
+  },
+  kicker: {
+    fontSize: 12,
+    fontWeight: '700',
+    letterSpacing: 0.4,
+    textTransform: 'uppercase',
+    color: '#FFB400',
   },
   title: {
-    fontSize: 24,
-    fontWeight: 'bold',
-    marginBottom: 10,
-    textAlign: 'center',
+    fontSize: 30,
+    lineHeight: 34,
+    fontWeight: '700',
+    color: '#FFFFFF',
   },
-  subtitle: {
-    fontSize: 14,
-    color: '#007AFF',
-    textAlign: 'center',
-    marginBottom: 5,
-    textDecorationLine: 'underline',
+  description: {
+    fontSize: 15,
+    lineHeight: 22,
+    color: '#D8D1C5',
   },
-  company: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: '#276668',
-    textAlign: 'center',
-    marginBottom: 30,
-    textDecorationLine: 'underline',
-  },
-  spacer: {
-    height: 15,
-  },
-  footer: {
-    marginTop: 40,
-    paddingTop: 20,
-    borderTopWidth: 1,
-    borderTopColor: '#ddd',
-    alignItems: 'center',
-  },
-  footerBy: {
-    fontSize: 12,
-    color: '#999',
-    marginBottom: 5,
-  },
-  footerText: {
-    fontSize: 14,
-    color: '#007AFF',
-    textDecorationLine: 'underline',
-  },
-  footerAt: {
-    fontSize: 12,
-    color: '#999',
-    marginVertical: 5,
-  },
-  logo: {
-    width: screenWidth * 0.5,
-    height: 80,
-  },
-  footerCompany: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: '#276668',
-    textDecorationLine: 'underline',
-  },
-  loading: {
-    marginTop: 20,
-    textAlign: 'center',
-    fontSize: 16,
-    color: '#666',
-  },
-  result: {
-    marginTop: 30,
-    padding: 15,
-    backgroundColor: '#fff',
+  band: {
+    backgroundColor: '#FFFDF8',
     borderRadius: 8,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.1,
-    shadowRadius: 4,
-    elevation: 3,
+    padding: 16,
+    rowGap: 12,
+    borderWidth: 1,
+    borderColor: '#E5DAC7',
   },
-  resultTitle: {
+  sectionTitle: {
     fontSize: 18,
-    fontWeight: 'bold',
-    marginBottom: 10,
+    fontWeight: '700',
+    color: '#202020',
   },
-  path: {
+  chipRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  chip: {
+    borderRadius: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderWidth: 1,
+    borderColor: '#D7C8AF',
+    backgroundColor: '#F6EFE2',
+  },
+  chipActive: {
+    backgroundColor: '#1F6B5E',
+    borderColor: '#1F6B5E',
+  },
+  chipText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#463A2A',
+  },
+  chipTextActive: {
+    color: '#FFFFFF',
+  },
+  helperText: {
+    fontSize: 13,
+    lineHeight: 19,
+    color: '#6D6458',
+  },
+  presetList: {
+    rowGap: 12,
+  },
+  presetCard: {
+    borderRadius: 8,
+    padding: 16,
+    backgroundColor: '#FBF6EC',
+    borderWidth: 1,
+    borderColor: '#E6D8BE',
+    rowGap: 14,
+  },
+  presetCardActive: {
+    backgroundColor: '#FFF4D7',
+    borderColor: '#D9A11B',
+  },
+  presetTitle: {
+    fontSize: 20,
+    fontWeight: '700',
+    color: '#181818',
+  },
+  presetSubtitle: {
+    marginTop: 4,
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#8A5A00',
+  },
+  presetDescription: {
+    marginTop: 10,
+    fontSize: 14,
+    lineHeight: 20,
+    color: '#4F473B',
+  },
+  presetFooter: {
+    rowGap: 10,
+  },
+  presetMeta: {
     fontSize: 12,
-    color: '#666',
-    marginVertical: 5,
+    color: '#6A6258',
   },
-  error: {
-    color: 'red',
-    marginTop: 5,
+  primaryButton: {
+    minHeight: 44,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#D04D1F',
+    paddingHorizontal: 16,
+  },
+  primaryButtonDisabled: {
+    opacity: 0.7,
+  },
+  primaryButtonText: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  featureList: {
+    rowGap: 8,
+  },
+  featureTitle: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: '#181818',
+  },
+  featureBody: {
+    fontSize: 14,
+    lineHeight: 20,
+    color: '#534B40',
+  },
+  featureMeta: {
+    fontSize: 13,
+    color: '#6D6458',
+  },
+  resultPanel: {
+    borderRadius: 8,
+    padding: 16,
+    backgroundColor: '#0F2A26',
+    rowGap: 10,
+  },
+  resultEyebrow: {
+    fontSize: 12,
+    fontWeight: '700',
+    textTransform: 'uppercase',
+    color: '#76C7B8',
+  },
+  resultHeadline: {
+    fontSize: 19,
+    fontWeight: '700',
+    color: '#FFFFFF',
+  },
+  resultPath: {
+    fontSize: 13,
+    lineHeight: 18,
+    color: '#C7E7E1',
+  },
+  resultError: {
+    fontSize: 13,
+    lineHeight: 18,
+    color: '#FFBCAB',
+  },
+  secondaryButton: {
+    minHeight: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#76C7B8',
+    paddingHorizontal: 14,
+  },
+  secondaryButtonText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#E7FFFA',
   },
 });

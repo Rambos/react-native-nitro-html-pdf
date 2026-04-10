@@ -3,9 +3,6 @@ package com.margelo.nitro.nitrohtmlpdf
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
-import android.util.Log
-import android.webkit.WebView
-import android.webkit.WebViewClient
 import com.margelo.nitro.core.Promise
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
@@ -14,12 +11,12 @@ import com.tom_roush.pdfbox.multipdf.LayerUtility
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlin.math.roundToInt
 
 class NitroHtmlPdf : HybridNitroHtmlPdfSpec() {
     companion object {
         @JvmStatic
         var appContext: Context? = null
-        private const val TAG = "NitroHtmlPdf"
         private const val TIMEOUT_SECONDS = 60L
     }
     
@@ -73,7 +70,7 @@ class NitroHtmlPdf : HybridNitroHtmlPdfSpec() {
                                 result = PdfResult("", false, null, error)
                                 latch.countDown()
                             }
-                        }, null)
+                        }, options.baseURL)
                 } else {
                     // Generate with vector header/footer
                     generatePdfWithVectorHeaderFooter(options, finalFile) { success, error ->
@@ -117,7 +114,7 @@ class NitroHtmlPdf : HybridNitroHtmlPdfSpec() {
             return "footerHeight must be provided and greater than 0 when using footer"
         }
         
-        val pageSize = getPageSize(options.pageSize?.name ?: "A4")
+        val pageSize = getPageRectangle(options)
         val headerHeight = options.headerHeight?.toFloat() ?: 0f
         val footerHeight = options.footerHeight?.toFloat() ?: 0f
         val marginTop = options.marginTop?.toFloat() ?: 0f
@@ -166,7 +163,7 @@ class NitroHtmlPdf : HybridNitroHtmlPdfSpec() {
                         errors.add("Content generation failed: $error")
                         completionLatch.countDown()
                     }
-                }, null)
+                }, options.baseURL)
             
             // Generate header PDF
             if (headerFile != null && !options.header.isNullOrEmpty()) {
@@ -181,7 +178,7 @@ class NitroHtmlPdf : HybridNitroHtmlPdfSpec() {
                             errors.add("Header generation failed: $error")
                             completionLatch.countDown()
                         }
-                    }, null)
+                    }, options.baseURL)
             }
             
             // Generate footer PDF
@@ -197,7 +194,7 @@ class NitroHtmlPdf : HybridNitroHtmlPdfSpec() {
                             errors.add("Footer generation failed: $error")
                             completionLatch.countDown()
                         }
-                    }, null)
+                    }, options.baseURL)
             }
             
             // Wait and merge
@@ -372,8 +369,18 @@ class NitroHtmlPdf : HybridNitroHtmlPdfSpec() {
     }
     
 
-    private fun getPageSize(size: String): PDRectangle {
-        return when (size) {
+    private fun normalizePageSize(size: String?): String {
+        return (size ?: "A4").trim().uppercase()
+    }
+
+    private fun getPageRectangle(options: PdfOptions): PDRectangle {
+        val customWidth = options.width?.toFloat()
+        val customHeight = options.height?.toFloat()
+        if (customWidth != null && customHeight != null && customWidth > 0f && customHeight > 0f) {
+            return PDRectangle(customWidth, customHeight)
+        }
+
+        return when (normalizePageSize(options.pageSize?.name)) {
             "A4" -> PDRectangle.A4
             "LETTER" -> PDRectangle.LETTER
             "LEGAL" -> PDRectangle.LEGAL
@@ -400,6 +407,9 @@ class NitroHtmlPdf : HybridNitroHtmlPdfSpec() {
         val totalMarginTop = marginTop + headerHeight
         val totalMarginBottom = marginBottom + footerHeight + if (options.showPageNumbers == true) 20 else 0
 
+        val pageRectangle = getPageRectangle(options)
+        val pageSizeCss = "${pageRectangle.width}pt ${pageRectangle.height}pt"
+
         return """
             <!DOCTYPE html>
             <html>
@@ -408,7 +418,7 @@ class NitroHtmlPdf : HybridNitroHtmlPdfSpec() {
                 <style>
                     @page {
                         margin: ${totalMarginTop}pt ${marginRight}pt ${totalMarginBottom}pt ${marginLeft}pt;
-                        size: auto;
+                        size: $pageSizeCss;
                     }
                     html, body { 
                         margin: 0;
@@ -427,14 +437,25 @@ class NitroHtmlPdf : HybridNitroHtmlPdfSpec() {
 
     private fun buildPrintAttributes(options: PdfOptions): android.print.PrintAttributes {
         val builder = android.print.PrintAttributes.Builder()
-        builder.setMediaSize(getMediaSize(options.pageSize?.name ?: "A4"))
+        builder.setMediaSize(getMediaSize(options))
         builder.setResolution(android.print.PrintAttributes.Resolution("pdf", "pdf", 600, 600))
         builder.setMinMargins(android.print.PrintAttributes.Margins.NO_MARGINS)
         return builder.build()
     }
 
-    private fun getMediaSize(size: String): android.print.PrintAttributes.MediaSize {
-        return when (size) {
+    private fun getMediaSize(options: PdfOptions): android.print.PrintAttributes.MediaSize {
+        val customWidth = options.width?.toDouble()
+        val customHeight = options.height?.toDouble()
+        if (customWidth != null && customHeight != null && customWidth > 0.0 && customHeight > 0.0) {
+            return android.print.PrintAttributes.MediaSize(
+                "CUSTOM",
+                "CUSTOM",
+                pointsToMils(customWidth),
+                pointsToMils(customHeight),
+            )
+        }
+
+        return when (normalizePageSize(options.pageSize?.name)) {
             "A4" -> android.print.PrintAttributes.MediaSize.ISO_A4
             "LETTER" -> android.print.PrintAttributes.MediaSize.NA_LETTER
             "LEGAL" -> android.print.PrintAttributes.MediaSize.NA_LEGAL
@@ -442,5 +463,9 @@ class NitroHtmlPdf : HybridNitroHtmlPdfSpec() {
             "A5" -> android.print.PrintAttributes.MediaSize.ISO_A5
             else -> android.print.PrintAttributes.MediaSize.ISO_A4
         }
+    }
+
+    private fun pointsToMils(points: Double): Int {
+        return ((points / 72.0) * 1000.0).roundToInt()
     }
 }

@@ -10,6 +10,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 
 class PdfConverter private constructor() : Runnable {
 
@@ -43,6 +44,7 @@ class PdfConverter private constructor() : Runnable {
     private var mTimeoutHandler: Handler? = null
     private var mTimeoutRunnable: Runnable? = null
     private val CONVERSION_TIMEOUT_MS = 30000L
+    private val mHasCompleted = AtomicBoolean(false)
 
     override fun run() {
         try {
@@ -50,76 +52,82 @@ class PdfConverter private constructor() : Runnable {
                 mWebView = WebView(context).apply {
                     webViewClient = object : WebViewClient() {
                         override fun onPageFinished(view: WebView?, url: String?) {
-                            try {
-                                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.KITKAT) {
-                                    throw RuntimeException("call requires API level 19")
-                                } else {
-                                    val documentAdapter = createPrintDocumentAdapter()
-                                    documentAdapter.onLayout(
-                                        null, 
-                                        getPdfPrintAttrs(), 
-                                        null, 
-                                        object : PrintDocumentAdapter.LayoutResultCallback() {
-                                            override fun onLayoutFailed(error: CharSequence?) {
-                                                Log.e(TAG, "PDF layout failed: $error")
-                                                mCallback?.onFailure(error?.toString() ?: "Layout failed")
-                                                destroy()
-                                            }
-                                        },
-                                        null
-                                    )
-                                    
-                                    documentAdapter.onWrite(
-                                        arrayOf(PageRange.ALL_PAGES),
-                                        getOutputFileDescriptor(),
-                                        null,
-                                        object : PrintDocumentAdapter.WriteResultCallback() {
-                                            override fun onWriteFinished(pages: Array<PageRange>?) {
-                                                try {
-                                                    mPdfFile?.let { file ->
-                                                        val myDocument = PDDocument.load(file)
-                                                        myDocument.close()
-                                                        mCallback?.onSuccess(file.absolutePath)
+                            if (view == null || mHasCompleted.get()) {
+                                return
+                            }
+
+                            waitForPageReady(view) { isReady ->
+                                if (!isReady || mHasCompleted.get()) {
+                                    if (!isReady) {
+                                        completeFailure("WebView content did not finish rendering")
+                                    }
+                                    return@waitForPageReady
+                                }
+
+                                try {
+                                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.KITKAT) {
+                                        throw RuntimeException("call requires API level 19")
+                                    } else {
+                                        val documentAdapter = createPrintDocumentAdapter()
+                                        documentAdapter.onLayout(
+                                            null,
+                                            getPdfPrintAttrs(),
+                                            null,
+                                            object : PrintDocumentAdapter.LayoutResultCallback() {
+                                                override fun onLayoutFailed(error: CharSequence?) {
+                                                    Log.e(TAG, "PDF layout failed: $error")
+                                                    completeFailure(error?.toString() ?: "Layout failed")
+                                                }
+                                            },
+                                            null
+                                        )
+
+                                        documentAdapter.onWrite(
+                                            arrayOf(PageRange.ALL_PAGES),
+                                            getOutputFileDescriptor(),
+                                            null,
+                                            object : PrintDocumentAdapter.WriteResultCallback() {
+                                                override fun onWriteFinished(pages: Array<PageRange>?) {
+                                                    try {
+                                                        mPdfFile?.let { file ->
+                                                            val myDocument = PDDocument.load(file)
+                                                            if (myDocument.numberOfPages <= 0) {
+                                                                myDocument.close()
+                                                                completeFailure("Generated PDF has no pages")
+                                                                return
+                                                            }
+                                                            myDocument.close()
+                                                            completeSuccess(file.absolutePath)
+                                                        } ?: completeFailure("Generated PDF file is missing")
+                                                    } catch (e: Exception) {
+                                                        Log.e(TAG, "Error finishing PDF write", e)
+                                                        completeFailure(e.message ?: "Write error")
                                                     }
-                                                } catch (e: Exception) {
-                                                    Log.e(TAG, "Error finishing PDF write", e)
-                                                    mCallback?.onFailure(e.message ?: "Write error")
-                                                } finally {
-                                                    mIsCurrentlyConverting = false
-                                                    destroy()
+                                                }
+
+                                                override fun onWriteFailed(error: CharSequence?) {
+                                                    val errorResult = error?.toString() ?: "Write failed"
+                                                    Log.e(TAG, "PDF write failed: $errorResult")
+                                                    completeFailure(errorResult)
+                                                }
+
+                                                override fun onWriteCancelled() {
+                                                    Log.d(TAG, "PDF write cancelled")
+                                                    completeFailure("PDF generation was cancelled")
                                                 }
                                             }
-
-                                            override fun onWriteFailed(error: CharSequence?) {
-                                                val errorResult = error?.toString() ?: "Write failed"
-                                                Log.e(TAG, "PDF write failed: $errorResult")
-                                                mCallback?.onFailure(errorResult)
-                                                mIsCurrentlyConverting = false
-                                                destroy()
-                                            }
-
-                                            override fun onWriteCancelled() {
-                                                Log.d(TAG, "PDF write cancelled")
-                                                mCallback?.onFailure("PDF generation was cancelled")
-                                                mIsCurrentlyConverting = false
-                                                destroy()
-                                            }
-                                        }
-                                    )
+                                        )
+                                    }
+                                } catch (e: Exception) {
+                                    Log.e(TAG, "Error in onPageFinished", e)
+                                    completeFailure("Error processing loaded page: ${e.message}")
                                 }
-                            } catch (e: Exception) {
-                                Log.e(TAG, "Error in onPageFinished", e)
-                                mCallback?.onFailure("Error processing loaded page: ${e.message}")
-                                mIsCurrentlyConverting = false
-                                destroy()
                             }
                         }
 
                         override fun onReceivedError(view: WebView?, errorCode: Int, description: String?, failingUrl: String?) {
                             Log.e(TAG, "WebView error: $description (code: $errorCode)")
-                            mCallback?.onFailure("WebView error: $description")
-                            mIsCurrentlyConverting = false
-                            destroy()
+                            completeFailure("WebView error: $description")
                         }
                     }
 
@@ -137,9 +145,7 @@ class PdfConverter private constructor() : Runnable {
             }
         } catch (e: Exception) {
             Log.e(TAG, "Error in run method", e)
-            mCallback?.onFailure("Failed to setup WebView for PDF conversion: ${e.message}")
-            mIsCurrentlyConverting = false
-            destroy()
+            completeFailure("Failed to setup WebView for PDF conversion: ${e.message}")
         }
     }
 
@@ -156,6 +162,7 @@ class PdfConverter private constructor() : Runnable {
      */
     fun forceReset() {
         Log.w(TAG, "Force resetting PdfConverter state")
+        mHasCompleted.set(true)
         destroy()
     }
     
@@ -203,6 +210,7 @@ class PdfConverter private constructor() : Runnable {
                 mHtmlString = htmlString
                 mPdfFile = file
                 mIsCurrentlyConverting = true
+                mHasCompleted.set(false)
                 mCallback = callback
                 mBaseURL = baseURL
                 
@@ -258,8 +266,7 @@ class PdfConverter private constructor() : Runnable {
         mTimeoutHandler = Handler(Looper.getMainLooper())
         mTimeoutRunnable = Runnable {
             Log.w(TAG, "PDF conversion timed out after ${CONVERSION_TIMEOUT_MS}ms")
-            mCallback?.onFailure("PDF conversion timed out")
-            destroy()
+            completeFailure("PDF conversion timed out")
         }
         mTimeoutHandler?.postDelayed(mTimeoutRunnable!!, CONVERSION_TIMEOUT_MS)
     }
@@ -295,5 +302,52 @@ class PdfConverter private constructor() : Runnable {
             Log.e(TAG, "Error in destroy() method", e)
             mIsCurrentlyConverting = false
         }
+    }
+
+    private fun waitForPageReady(webView: WebView, onReady: (Boolean) -> Unit) {
+        val js = """
+            (function() {
+              if (document.readyState !== 'complete') return false;
+              const images = Array.from(document.images || []);
+              if (!images.every((img) => img.complete)) return false;
+              const body = document.body;
+              return !!body && body.getBoundingClientRect().height > 0;
+            })();
+        """.trimIndent()
+
+        fun poll() {
+            if (mHasCompleted.get()) {
+                return
+            }
+
+            webView.evaluateJavascript(js) { result ->
+                val isReady = result == "true"
+                if (isReady) {
+                    onReady(true)
+                } else {
+                    Handler(Looper.getMainLooper()).postDelayed({ poll() }, 100)
+                }
+            }
+        }
+
+        poll()
+    }
+
+    private fun completeSuccess(filePath: String) {
+        if (!mHasCompleted.compareAndSet(false, true)) {
+            return
+        }
+        mCallback?.onSuccess(filePath)
+        mIsCurrentlyConverting = false
+        destroy()
+    }
+
+    private fun completeFailure(error: String) {
+        if (!mHasCompleted.compareAndSet(false, true)) {
+            return
+        }
+        mCallback?.onFailure(error)
+        mIsCurrentlyConverting = false
+        destroy()
     }
 }
