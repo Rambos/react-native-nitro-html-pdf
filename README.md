@@ -1,5 +1,5 @@
 <div align="center">
-  <h1>react-native-rambos-html-pdf</h1>
+  <h1>react-native-nitro-html-pdf</h1>
   <p><strong>A personal-maintained Nitro-based React Native HTML-to-PDF library for report-style documents.</strong></p>
 </div>
 
@@ -34,13 +34,13 @@ This library is perfect for:
 ## Installation
 
 ```sh
-npm install react-native-rambos-html-pdf react-native-nitro-modules
+npm install react-native-nitro-html-pdf react-native-nitro-modules
 ```
 
 Or with yarn:
 
 ```sh
-yarn add react-native-rambos-html-pdf react-native-nitro-modules
+yarn add react-native-nitro-html-pdf react-native-nitro-modules
 ```
 
 > `react-native-nitro-modules` is required as this library relies on [Nitro Modules](https://nitro.margelo.com/).
@@ -63,7 +63,7 @@ override fun onCreate(savedInstanceState: android.os.Bundle?) {
 ### Basic Example
 
 ```typescript
-import { generatePdf } from 'react-native-rambos-html-pdf';
+import { generatePdf } from 'react-native-nitro-html-pdf';
 
 const result = await generatePdf({
   html: '<h1>Hello World</h1><p>This is a PDF document.</p>',

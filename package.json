@@ -1,5 +1,5 @@
 {
-  "name": "react-native-rambos-html-pdf",
+  "name": "react-native-nitro-html-pdf",
   "version": "0.1.5",
   "description": "Personal-maintained React Native HTML-to-PDF library based on Nitro Modules, optimized for report-style PDF generation with headers, footers, and page numbers.",
   "main": "./lib/module/index.js",
@@ -34,7 +34,7 @@
     "!**/.*"
   ],
   "scripts": {
-    "example": "yarn workspace react-native-rambos-html-pdf-example",
+    "example": "yarn workspace react-native-nitro-html-pdf-example",
     "clean": "del-cli android/build example/android/build example/android/app/build example/ios/build lib",
     "prepare": "bob build",
     "nitrogen": "nitrogen",
@@ -58,14 +58,14 @@
   ],
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Rambos/react-native-rambos-html-pdf.git"
+    "url": "git+https://github.com/Rambos/react-native-nitro-html-pdf.git"
   },
   "author": "Rambos (https://github.com/Rambos)",
   "license": "MIT",
   "bugs": {
-    "url": "https://github.com/Rambos/react-native-rambos-html-pdf/issues"
+    "url": "https://github.com/Rambos/react-native-nitro-html-pdf/issues"
   },
-  "homepage": "https://github.com/Rambos/react-native-rambos-html-pdf#readme",
+  "homepage": "https://github.com/Rambos/react-native-nitro-html-pdf#readme",
   "publishConfig": {
     "registry": "https://registry.npmjs.org/"
   },

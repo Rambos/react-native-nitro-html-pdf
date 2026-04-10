@@ -2,7 +2,7 @@
   "compilerOptions": {
     "rootDir": ".",
     "paths": {
-      "react-native-rambos-html-pdf": ["./src/index"]
+      "react-native-nitro-html-pdf": ["./src/index"]
     },
     "allowUnreachableCode": false,
     "allowUnusedLabels": false,
